@@ -1284,69 +1284,123 @@ function drawVendasCharts(){
 const mediana = a => { if(!a.length) return null; const s=a.slice().sort((x,y)=>x-y), m=Math.floor(s.length/2); return s.length%2?s[m]:(s[m-1]+s[m])/2; };
 const media = a => a.length? a.reduce((x,y)=>x+y,0)/a.length : null;
 const pessoaDoTime = nome => { const n=norm(nome); return timeList().find(t=>{const x=norm(t); return n===x||n.startsWith(x+" ");}) || nome || "—"; };
+function slaBuckets(dias){
+  const out=[], fim=now().getTime();
+  if(dias<=90){ const n=Math.max(1,Math.ceil(dias/7)); for(let i=n-1;i>=0;i--){ const a=fim-(i+1)*7*864e5, b=fim-i*7*864e5; out.push({rot:new Date(a).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"}),a,b}); } }
+  else { const d=new Date(); d.setDate(1); d.setHours(0,0,0,0); const n=Math.ceil(dias/30.4); for(let i=n-1;i>=0;i--){ const x=new Date(d.getFullYear(),d.getMonth()-i,1), y=new Date(d.getFullYear(),d.getMonth()-i+1,1); out.push({rot:x.toLocaleDateString("pt-BR",{month:"short",year:"2-digit"}).replace(". de "," "),a:x.getTime(),b:y.getTime()}); } }
+  return out;
+}
+const notaDe = c => { const n=c.sults&&c.sults.avaliacaoNota; return n==null||n===""?null:Number(n); };
+const estrelas = n => n==null?'<span class="muted">—</span>':`<span title="${n} de 5" style="color:${n>=4?"var(--ok)":n>=3?"var(--warn)":"var(--bad)"};letter-spacing:1px;white-space:nowrap">${"★".repeat(Math.round(n))}<span style="opacity:.25">${"★".repeat(5-Math.round(n))}</span></span>`;
 function slaDados(dias){
-  const ini=now().getTime()-dias*864e5, cfg=S.config;
+  const ini=now().getTime()-dias*864e5, cfg=S.config, pes=S.f.slaPessoa||"";
   const metaP=Number(cfg.metaPrimeiraResposta||4), metaR=Number(cfg.metaResposta||4);
-  const sults=S.chamados.filter(c=>c.origem==="Sults");
-  const abertos=sults.filter(c=>new Date(c.abertoEm).getTime()>=ini);
+  const dentro=t=>t&&new Date(t).getTime()>=ini;
+  const sults=S.chamados.filter(c=>c.origem==="Sults"&&(!pes||donoDe(c)===pes));
+  const todosSults=S.chamados.filter(c=>c.origem==="Sults");
+  const abertos=sults.filter(c=>dentro(c.abertoEm));
   const prim=abertos.filter(c=>c.primeiraRespostaH!=null).map(c=>c.primeiraRespostaH);
-  const resp=sults.flatMap(c=>(c.respostas||[]).map(r=>Object.assign({c},r))).filter(r=>new Date(r.em).getTime()>=ini);
+  const resp=todosSults.flatMap(c=>(c.respostas||[]).map(r=>Object.assign({c},r))).filter(r=>dentro(r.em)&&(!pes||pessoaDoTime(r.por)===pes));
   const respH=resp.map(r=>r.h);
-  const resolv=sults.filter(c=>c.resolvidoEm&&new Date(c.resolvidoEm).getTime()>=ini);
+  const resolv=sults.filter(c=>c.status==="resolvido"&&dentro(c.resolvidoEm)).sort((a,b)=>String(b.resolvidoEm).localeCompare(String(a.resolvidoEm)));
   const comPrazo=resolv.filter(c=>c.sults&&c.sults.prazo), noPrazo=comPrazo.filter(c=>new Date(c.resolvidoEm)<=new Date(c.sults.prazo));
   const resolH=resolv.map(c=>(new Date(c.resolvidoEm)-new Date(c.abertoEm))/36e5);
+  const aval=sults.filter(c=>notaDe(c)!=null&&dentro(c.avaliadoEm||c.resolvidoEm)).sort((a,b)=>String(b.avaliadoEm||b.resolvidoEm).localeCompare(String(a.avaliadoEm||a.resolvidoEm)));
+  const notas=aval.map(notaDe);
   let comVoces=0, comFranq=0;
   abertos.forEach(c=>Object.entries(c.temposSituacao||{}).forEach(([k,v])=>{ if(["Novo","Em andamento","Aguardando responsável"].includes(k)) comVoces+=v; else if(["Aguardando solicitante","Resolvido"].includes(k)) comFranq+=v; }));
-  const semanas=[]; const nS=Math.max(1,Math.ceil(dias/7));
-  for(let i=nS-1;i>=0;i--){ const a=now().getTime()-(i+1)*7*864e5, b=now().getTime()-i*7*864e5; const rs=resp.filter(r=>{const t=new Date(r.em).getTime(); return t>=a&&t<b;}).map(r=>r.h);
-    semanas.push({rot:new Date(a).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"}),media:media(rs),dentro:rs.length?pct(rs.filter(h=>h<=metaR).length,rs.length):null,n:rs.length}); }
-  const faixas=[["Até 1 h",0,1],["1 a 4 h",1,4],["4 a 8 h",4,8],["8 a 24 h",8,24],["Mais de 24 h",24,1e9]].map(([l,a,b])=>[l,respH.filter(h=>h>a-1e-9&&h<=b).length]);
-  faixas[0][1]=respH.filter(h=>h<=1).length; faixas[1][1]=respH.filter(h=>h>1&&h<=4).length;
-  const porPessoa={}; resp.forEach(r=>{const p=pessoaDoTime(r.por); (porPessoa[p]=porPessoa[p]||[]).push(r.h);});
-  const devendo=abertos.concat(sults.filter(c=>!abertos.includes(c))).filter(c=>c.status!=="resolvido"&&acao(c).k==="voce");
-  return {metaP,metaR,metaPrazo:Number(cfg.metaNoPrazo||90),prim,resp,respH,resolv,comPrazo,noPrazo,resolH,comVoces,comFranq,semanas,faixas,porPessoa,devendo,abertos};
+  const bk=slaBuckets(dias), em=(t,b)=>{ const x=new Date(t).getTime(); return x>=b.a&&x<b.b; };
+  const semanas=bk.map(b=>{ const rs=resp.filter(r=>em(r.em,b)).map(r=>r.h); const enc=resolv.filter(c=>em(c.resolvidoEm,b)), np=enc.filter(c=>c.sults&&c.sults.prazo&&new Date(c.resolvidoEm)<=new Date(c.sults.prazo)).length;
+    const nt=aval.filter(c=>em(c.avaliadoEm||c.resolvidoEm,b)).map(notaDe);
+    return {rot:b.rot,media:media(rs),dentro:rs.length?pct(rs.filter(h=>h<=metaR).length,rs.length):null,n:rs.length,enc:enc.length,encNoPrazo:np,encFora:enc.length-np,notaMedia:media(nt),nAval:nt.length}; });
+  const faixas=[["Até 1 h",h=>h<=1],["1 a 4 h",h=>h>1&&h<=4],["4 a 8 h",h=>h>4&&h<=8],["8 a 24 h",h=>h>8&&h<=24],["Mais de 24 h",h=>h>24]].map(([l,f])=>[l,respH.filter(f).length]);
+  const porPessoa={}; const P=n=>porPessoa[n]||(porPessoa[n]={resp:[],enc:0,notas:[]});
+  resp.forEach(r=>P(pessoaDoTime(r.por)).resp.push(r.h));
+  resolv.forEach(c=>P(donoDe(c)||"Sem dono").enc++);
+  aval.forEach(c=>P(donoDe(c)||"Sem dono").notas.push(notaDe(c)));
+  const devendo=sults.filter(c=>c.status!=="resolvido"&&acao(c).k==="voce");
+  return {metaP,metaR,metaPrazo:Number(cfg.metaNoPrazo||90),prim,resp,respH,resolv,comPrazo,noPrazo,resolH,comVoces,comFranq,semanas,faixas,porPessoa,devendo,abertos,aval,notas,dias};
 }
 function pSla(){
-  const dias=Number(S.f.slaDias||30), d=slaDados(dias);
-  const kp=(v,l,sub,cls)=>`<div class="kpi ${cls||""}" style="cursor:default"><span class="v">${v}</span><span class="l">${l}</span>${sub?`<span class="d muted">${sub}</span>`:""}</div>`;
+  const dias=Number(S.f.slaDias||30), d=slaDados(dias), pes=S.f.slaPessoa||"";
+  const kp=(v,l,sub,cls)=>`<div class="k ${cls||""}" style="cursor:default"><span class="l">${l}</span><span class="v">${v}</span>${sub?`<span class="d">${sub}</span>`:""}</div>`;
   const pP=d.prim.length?pct(d.prim.filter(h=>h<=d.metaP).length,d.prim.length):null, pR=d.respH.length?pct(d.respH.filter(h=>h<=d.metaR).length,d.respH.length):null, pZ=d.comPrazo.length?pct(d.noPrazo.length,d.comPrazo.length):null;
   const cor=(p,meta)=>p==null?"":p>=meta?"ok":p>=meta-15?"warn":"bad";
   const maisAntigo=d.devendo.sort((a,b)=>String(desdeAcao(a)).localeCompare(String(desdeAcao(b))))[0];
   const piores=d.resp.slice().sort((a,b)=>b.h-a.h).slice(0,8);
   const totT=d.comVoces+d.comFranq;
+  const nm=media(d.notas), sat=d.notas.length?pct(d.notas.filter(n=>n>=4).length,d.notas.length):null, baixas=d.aval.filter(c=>notaDe(c)<=3);
+  const coment=d.aval.filter(c=>c.avaliacaoObs||notaDe(c)<=3).slice(0,12);
+  const encAll=!!S.f.slaEncAll, enc=encAll?d.resolv:d.resolv.slice(0,15);
+  const prazoTxt=c=>!(c.sults&&c.sults.prazo)?'<span class="pill p-idle">Sem prazo</span>':new Date(c.resolvidoEm)<=new Date(c.sults.prazo)?'<span class="pill p-ok">No prazo</span>':'<span class="pill p-warn">Fora do prazo</span>';
+  const per=dias<=90?"semana":"mês";
   return `
-  <div class="topbar"><div><h1>SLA do atendimento</h1><p class="sub">Quanto tempo o time leva para responder os franqueados, calculado pela conversa de cada chamado do Sults. Horas corridas, incluindo noites e fins de semana.</p></div>
-  <div class="row"><div class="seg">${[[7,"7 dias"],[30,"30 dias"],[90,"90 dias"]].map(([v,l])=>`<button class="${dias===v?"on":""}" data-act="sla-dias" data-v="${v}">${l}</button>`).join("")}</div><button class="btn" data-act="export-sla">Exportar</button></div></div>
-  <div class="kpis" style="margin-bottom:14px">
+  <div class="ph"><div><h1>SLA do atendimento</h1><p class="sub">Tempos de resposta, chamados encerrados e a avaliação dos franqueados no Sults. Horas corridas, incluindo noites e fins de semana.</p></div>
+  <div class="row"><select class="chip-sel${pes?" set":""}" data-f="slaPessoa" aria-label="Pessoa"><option value="">Todo o time</option>${optList(timeList(),pes)}</select><div class="seg">${[[7,"7 dias"],[30,"30 dias"],[90,"90 dias"],[180,"6 meses"],[365,"12 meses"]].map(([v,l])=>`<button class="${dias===v?"on":""}" data-act="sla-dias" data-v="${v}">${l}</button>`).join("")}</div><button class="btn" data-act="export-sla">Exportar</button></div></div>
+  <h2 class="sec">Respostas</h2>
+  <div class="kp" style="margin-bottom:16px">
     ${kp(fmtH(mediana(d.prim)),"Primeira resposta (mediana)",pP==null?"sem dados no período":`${pP}% em até ${d.metaP} h · ${d.prim.length} chamados`,cor(pP,d.metaPrazo))}
     ${kp(fmtH(mediana(d.respH)),"Resposta ao franqueado (mediana)",pR==null?"sem dados no período":`${pR}% em até ${d.metaR} h · ${d.respH.length} respostas`,cor(pR,d.metaPrazo))}
-    ${kp(pZ==null?"—":pZ+"%","Resolvidos no prazo do Sults",`${d.noPrazo.length} de ${d.comPrazo.length} com prazo · meta ${d.metaPrazo}%`,cor(pZ,d.metaPrazo))}
-    ${kp(fmtH(mediana(d.resolH)),"Tempo até resolver (mediana)",`${d.resolv.length} resolvidos no período`)}
     ${kp(d.devendo.length,"Devendo resposta agora",maisAntigo?`mais antigo: há ${ago(desdeAcao(maisAntigo))}`:"nenhum",d.devendo.length?"bad":"ok")}
     ${kp(totT?pct(d.comVoces,totT)+"%":"—","Do tempo, o chamado ficou com vocês",totT?`${pct(d.comFranq,totT)}% aguardando o franqueado`:"sem dados")}
   </div>
-  <div class="grid g2" style="margin-bottom:14px">
-    <section class="panel"><h2>Tempo de resposta por semana</h2><div class="chartbox"><canvas id="cSlaSem"></canvas></div><p class="small muted">Barras: tempo médio de resposta. Linha: % das respostas dentro da meta de ${d.metaR} h.</p></section>
-    <section class="panel"><h2>Distribuição dos tempos de resposta</h2><div class="chartbox"><canvas id="cSlaFaixa"></canvas></div></section>
+  <h2 class="sec">Chamados encerrados</h2>
+  <div class="kp" style="margin-bottom:16px">
+    ${kp(d.resolv.length,"Encerrados no período",d.abertos.length+" abertos no mesmo período")}
+    ${kp(pZ==null?"—":pZ+"%","Encerrados no prazo do Sults",`${d.noPrazo.length} de ${d.comPrazo.length} com prazo · meta ${d.metaPrazo}%`,cor(pZ,d.metaPrazo))}
+    ${kp(fmtH(mediana(d.resolH)),"Tempo até encerrar (mediana)",d.resolH.length?"média "+fmtH(media(d.resolH)):"sem dados")}
+  </div>
+  <h2 class="sec">Avaliação dos franqueados</h2>
+  <div class="kp" style="margin-bottom:14px">
+    ${kp(nm==null?"—":nm.toFixed(1).replace(".",",")+" de 5","Nota média",nm==null?"nenhuma avaliação no período":estrelas(nm)+` · ${d.notas.length} avaliações`,nm==null?"":nm>=4.5?"ok":nm>=4?"":nm>=3?"warn":"bad")}
+    ${kp(sat==null?"—":sat+"%","Franqueados satisfeitos","notas 4 e 5",sat==null?"":sat>=90?"ok":sat>=75?"warn":"bad")}
+    ${kp(d.resolv.length?pct(d.aval.filter(c=>d.resolv.includes(c)).length,d.resolv.length)+"%":"—","Encerrados que receberam nota","o franqueado avalia ao concluir no Sults")}
+    ${kp(baixas.length,"Notas de 1 a 3","vale um contato com o franqueado",baixas.length?"warn":"ok")}
   </div>
   <div class="grid g2" style="margin-bottom:14px">
-    <section class="panel"><h2>Por pessoa</h2><div class="tablewrap"><table><thead><tr><th>Pessoa</th><th>Respostas</th><th>Mediana</th><th>Média</th><th>Dentro da meta</th></tr></thead><tbody>${Object.entries(d.porPessoa).sort((a,b)=>b[1].length-a[1].length).map(([p,l])=>`<tr><td>${esc(p)}</td><td>${l.length}</td><td>${fmtH(mediana(l))}</td><td>${fmtH(media(l))}</td><td>${pct(l.filter(h=>h<=d.metaR).length,l.length)}%</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Sem respostas no período.</td></tr>'}</tbody></table></div></section>
+    <section class="panel"><h2>Avaliação por ${per}</h2><div class="chartbox"><canvas id="cSlaAval" aria-label="Nota média por período"></canvas></div><p class="small muted">Linha: nota média (1 a 5). Barras: quantidade de avaliações.</p></section>
+    <section class="panel"><h2>Notas recebidas</h2><div class="chartbox"><canvas id="cSlaNotas" aria-label="Distribuição das notas"></canvas></div></section>
+  </div>
+  <div class="grid g2" style="margin-bottom:14px">
+    <section class="panel"><h2>Encerrados por ${per}</h2><div class="chartbox"><canvas id="cSlaEnc" aria-label="Chamados encerrados no prazo e fora do prazo"></canvas></div></section>
+    <section class="panel"><h2>Tempo de resposta por ${per}</h2><div class="chartbox"><canvas id="cSlaSem"></canvas></div><p class="small muted">Barras: tempo médio de resposta. Linha: % das respostas dentro da meta de ${d.metaR} h.</p></section>
+  </div>
+  <section class="panel" style="margin-bottom:14px"><h2>O que os franqueados disseram</h2>${coment.length?`<div class="feed" style="margin-top:6px">${coment.map(c=>`<div class="act ${notaDe(c)<=3?"nota":""}" style="cursor:pointer" data-act="ch" data-id="${esc(c.id)}"><span class="dot">${ic("star","sm")}</span><div class="bx"><div class="hd">${estrelas(notaDe(c))} <b>${esc(nomeFranq(c)||c.avaliacaoPor||"Franqueado")}</b> · ${fmtD(c.avaliadoEm||c.resolvidoEm)} · ${esc(c.titulo)}${donoDe(c)?" · atendido por "+esc(donoDe(c)):""}</div><div class="tx">${c.avaliacaoObs?esc(c.avaliacaoObs):'<span class="muted">Sem comentário.</span>'}</div></div></div>`).join("")}</div>`:'<p class="small muted">Nenhum comentário ou nota baixa no período. Os comentários aparecem conforme o coletor lê a conversa de cada chamado encerrado.</p>'}</section>
+  <section class="panel" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Chamados encerrados no período <span class="muted small">${d.resolv.length}</span></h2>${d.resolv.length>15?`<button class="linkbtn" data-act="sla-enc-all">${encAll?"Mostrar menos":"Mostrar todos"}</button>`:""}</div>
+    <div class="tablewrap" style="margin-top:10px"><table class="dt"><thead><tr><th>Chamado</th><th class="hide-m">Unidade</th><th>Dono</th><th class="hide-m">Aberto</th><th>Encerrado</th><th class="num">Tempo</th><th class="hide-m">Prazo</th><th>Avaliação</th></tr></thead><tbody>
+    ${enc.map(c=>`<tr data-act="ch" data-id="${esc(c.id)}"><td style="max-width:300px;white-space:normal"><span class="t-main">${esc(c.titulo)}</span><div class="t-sub">${esc(c.protocolo||"")}</div></td><td class="hide-m" style="max-width:200px">${esc((pdvByCode(c.pdv)||{}).unidade||pdvLabel(c.pdv))}</td><td><span class="who">${avatar(donoDe(c),"sm")}${esc(donoDe(c)||"Sem dono")}</span></td><td class="hide-m">${fmtD(c.abertoEm)}</td><td>${fmtD(c.resolvidoEm)}</td><td class="num">${fmtH((new Date(c.resolvidoEm)-new Date(c.abertoEm))/36e5)}</td><td class="hide-m">${prazoTxt(c)}</td><td>${estrelas(notaDe(c))}</td></tr>`).join("")||'<tr><td colspan="8" class="empty">Nenhum chamado encerrado no período.</td></tr>'}
+    </tbody></table></div></section>
+  <div class="grid g2" style="margin-bottom:14px">
+    <section class="panel"><h2>Por pessoa</h2><div class="tablewrap"><table><thead><tr><th>Pessoa</th><th>Respostas</th><th>Mediana</th><th>Na meta</th><th>Encerrados</th><th>Nota média</th></tr></thead><tbody>${Object.entries(d.porPessoa).sort((a,b)=>(b[1].resp.length+b[1].enc)-(a[1].resp.length+a[1].enc)).map(([p,x])=>`<tr><td>${esc(p)}</td><td>${x.resp.length}</td><td>${fmtH(mediana(x.resp))}</td><td>${x.resp.length?pct(x.resp.filter(h=>h<=d.metaR).length,x.resp.length)+"%":"—"}</td><td>${x.enc}</td><td>${x.notas.length?media(x.notas).toFixed(1).replace(".",",")+` <span class="muted small">(${x.notas.length})</span>`:"—"}</td></tr>`).join("")||'<tr><td colspan="6" class="empty">Sem dados no período.</td></tr>'}</tbody></table></div></section>
     <section class="panel"><h2>Respostas mais demoradas</h2><div class="tablewrap"><table><thead><tr><th>Tempo</th><th>Chamado</th><th>Respondido por</th></tr></thead><tbody>${piores.map(r=>`<tr data-act="ch" data-id="${esc(r.c.id)}"><td><span class="pill ${r.h>d.metaR?"p-bad":"p-ok"}">${fmtH(r.h)}</span></td><td class="wrap">${esc(r.c.titulo)}<div class="small muted">${esc(pdvLabel(r.c.pdv))}</div></td><td>${esc(pessoaDoTime(r.por))}</td></tr>`).join("")||'<tr><td colspan="3" class="empty">Sem respostas no período.</td></tr>'}</tbody></table></div></section>
   </div>
-  <section class="panel"><h2>Metas</h2><div class="form" id="metaForm">
+  <section class="panel"><h2>Distribuição dos tempos de resposta</h2><div class="chartbox" style="height:200px"><canvas id="cSlaFaixa"></canvas></div></section>
+  <section class="panel" style="margin-top:14px"><h2>Metas</h2><div class="form" id="metaForm">
     <label class="field">Primeira resposta em até (horas)<input type="number" min="1" name="metaPrimeiraResposta" value="${d.metaP}"></label>
     <label class="field">Responder o franqueado em até (horas)<input type="number" min="1" name="metaResposta" value="${d.metaR}"></label>
     <label class="field">Meta de cumprimento (%)<input type="number" min="1" max="100" name="metaNoPrazo" value="${d.metaPrazo}"></label>
   </div>${S.canWrite?'<div class="row" style="margin-top:10px"><button class="btn primary" data-act="save-metas">Salvar metas</button></div>':""}
-  <p class="small muted" style="margin-bottom:0">A conversa dos chamados é lida pelo coletor. Chamados abertos pelo próprio time não entram no cálculo de primeira resposta.</p></section>`;
+  <p class="small muted" style="margin-bottom:0">A conversa dos chamados é lida pelo coletor. Chamados abertos pelo próprio time não entram no cálculo de primeira resposta. A nota é a avaliação que o franqueado dá ao concluir o chamado no Sults.</p></section>`;
 }
 function drawSlaCharts(){
   if(!window.Chart) return; const d=slaDados(Number(S.f.slaDias||30)); chartBase();
+  const opt=(y,y1)=>({responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom",labels:{boxWidth:10}}},scales:Object.assign({y},y1?{y1}:{})});
   const el=document.getElementById("cSlaSem");
   if(el) S.charts.push(new Chart(el,{data:{labels:d.semanas.map(s=>s.rot),datasets:[
     {type:"bar",label:"Média (h)",data:d.semanas.map(s=>s.media==null?null:Math.round(s.media*10)/10),backgroundColor:css("--purple"),borderRadius:5,yAxisID:"y"},
     {type:"line",label:"% na meta",data:d.semanas.map(s=>s.dentro),borderColor:css("--orange"),backgroundColor:css("--orange"),tension:.3,yAxisID:"y1"}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom",labels:{boxWidth:10}}},scales:{y:{beginAtZero:true,title:{display:true,text:"horas"}},y1:{position:"right",min:0,max:100,grid:{display:false},title:{display:true,text:"%"}}}}}));
+    options:opt({beginAtZero:true,title:{display:true,text:"horas"}},{position:"right",min:0,max:100,grid:{display:false},title:{display:true,text:"%"}})}));
+  const ea=document.getElementById("cSlaAval");
+  if(ea) S.charts.push(new Chart(ea,{data:{labels:d.semanas.map(s=>s.rot),datasets:[
+    {type:"line",label:"Nota média",data:d.semanas.map(s=>s.notaMedia==null?null:Math.round(s.notaMedia*10)/10),borderColor:css("--orange"),backgroundColor:css("--orange"),tension:.3,spanGaps:true,yAxisID:"y"},
+    {type:"bar",label:"Avaliações",data:d.semanas.map(s=>s.nAval),backgroundColor:css("--purple-soft"),borderColor:css("--purple"),borderWidth:1,borderRadius:5,yAxisID:"y1"}]},
+    options:opt({min:1,max:5,ticks:{stepSize:1},title:{display:true,text:"nota"}},{position:"right",beginAtZero:true,grid:{display:false},ticks:{precision:0}})}));
+  const en=document.getElementById("cSlaEnc");
+  if(en) S.charts.push(new Chart(en,{type:"bar",data:{labels:d.semanas.map(s=>s.rot),datasets:[
+    {label:"No prazo",data:d.semanas.map(s=>s.encNoPrazo),backgroundColor:css("--ok"),borderRadius:4},
+    {label:"Fora do prazo ou sem prazo",data:d.semanas.map(s=>s.encFora),backgroundColor:css("--warn"),borderRadius:4}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom",labels:{boxWidth:10}}},scales:{x:{stacked:true},y:{stacked:true,beginAtZero:true,ticks:{precision:0}}}}}));
+  barChart("cSlaNotas",["1 ★","2 ★","3 ★","4 ★","5 ★"],[1,2,3,4,5].map(n=>d.notas.filter(x=>Math.round(x)===n).length),[css("--bad"),css("--bad"),css("--warn"),css("--ok"),css("--ok")]);
   barChart("cSlaFaixa",d.faixas.map(f=>f[0]),d.faixas.map(f=>f[1]),[css("--ok"),css("--ok"),css("--warn"),css("--orange"),css("--bad")]);
 }
 
@@ -2158,8 +2212,9 @@ document.addEventListener("click",async e=>{
     case "export-vendas": { const pr=periodoVendas(), a=vendasDe(pr.ini,pr.fim); xlsxFile("vendas-"+pr.ini+"-a-"+pr.fim+".xlsx",[["Por PDV",Object.entries(a.porPdv).sort((x,y)=>y[1].v-x[1].v).map(([c,x])=>{const p=pdvByCode(c); return {"Código":c.replace(/^\?/,""),"PDV":p?(p.nomeSults||p.unidade):"Sem cadastro na Central","Franqueado":p?(p.grupoFranqueado+" "+(p.franqueado||"")):"","Faturamento":Math.round(x.v*100)/100,"Tickets":x.t,"Ticket médio":x.t?Math.round(x.v/x.t*100)/100:0};})],["Por dia",a.porDia.map(x=>({"Dia":fmtD(x.d),"Faturamento":Math.round(x.v*100)/100,"Tickets":x.t}))],["Sem venda",S.pdvs.filter(p=>isPdv(p)&&p.status==="ativo"&&p.vendasMonitoradas&&!(a.porPdv[p.codigo]&&a.porPdv[p.codigo].v>0)).map(p=>({"PDV":p.nomeSults||p.unidade,"Código":p.codigo,"Última venda":p.ultimaVendaDia?fmtD(p.ultimaVendaDia):""}))]]); break; }
     case "nov-aba": S.f.novAba=el.dataset.v; renderMain(); break;
     case "sla-dias": S.f.slaDias=Number(el.dataset.v); renderMain(); break;
+    case "sla-enc-all": S.f.slaEncAll=!S.f.slaEncAll; renderMain(); break;
     case "save-metas": { const d=readForm("metaForm"); Object.keys(d).forEach(k=>d[k]=Math.max(1,Number(d[k])||4)); await safeWrite(()=>S.db.doc("config/geral").set(Object.assign({},stripId(S.config),d)),"Metas salvas"); break; }
-    case "export-sla": { const d=slaDados(Number(S.f.slaDias||30)); xlsxFile("sla-atendimento-"+stamp()+".xlsx",[["Respostas",d.resp.map(r=>({"Respondido em":fmtDT(r.em),"Horas":r.h,"Por":pessoaDoTime(r.por),"Dentro da meta":r.h<=d.metaR?"Sim":"Não","Chamado":r.c.titulo,"Protocolo":r.c.protocolo||"","Unidade":pdvLabel(r.c.pdv)}))],["Primeira resposta",d.abertos.filter(c=>c.primeiraRespostaH!=null).map(c=>({"Chamado":c.titulo,"Protocolo":c.protocolo||"","Aberto em":fmtDT(c.abertoEm),"Horas até 1ª resposta":c.primeiraRespostaH,"Por":pessoaDoTime(c.primeiraRespostaPor)}))],["Por semana",d.semanas.map(s=>({"Semana de":s.rot,"Respostas":s.n,"Média (h)":s.media==null?"":Math.round(s.media*10)/10,"% na meta":s.dentro==null?"":s.dentro}))]]); break; }
+    case "export-sla": { const d=slaDados(Number(S.f.slaDias||30)); xlsxFile("sla-atendimento-"+stamp()+".xlsx",[["Respostas",d.resp.map(r=>({"Respondido em":fmtDT(r.em),"Horas":r.h,"Por":pessoaDoTime(r.por),"Dentro da meta":r.h<=d.metaR?"Sim":"Não","Chamado":r.c.titulo,"Protocolo":r.c.protocolo||"","Unidade":pdvLabel(r.c.pdv)}))],["Encerrados",d.resolv.map(c=>({"Chamado":c.titulo,"Protocolo":c.protocolo||"","Unidade":pdvLabel(c.pdv),"Dono":donoDe(c),"Aberto em":fmtDT(c.abertoEm),"Encerrado em":fmtDT(c.resolvidoEm),"Horas até encerrar":Math.round((new Date(c.resolvidoEm)-new Date(c.abertoEm))/36e5*10)/10,"Prazo do Sults":c.sults&&c.sults.prazo?fmtDT(c.sults.prazo):"","No prazo":!(c.sults&&c.sults.prazo)?"Sem prazo":new Date(c.resolvidoEm)<=new Date(c.sults.prazo)?"Sim":"Não","Nota do franqueado":notaDe(c)==null?"":notaDe(c),"Comentário":c.avaliacaoObs||""}))],["Avaliações",d.aval.map(c=>({"Avaliado em":fmtDT(c.avaliadoEm||c.resolvidoEm),"Nota":notaDe(c),"Comentário":c.avaliacaoObs||"","Franqueado":c.avaliacaoPor||nomeFranq(c),"Chamado":c.titulo,"Protocolo":c.protocolo||"","Dono":donoDe(c)}))],["Primeira resposta",d.abertos.filter(c=>c.primeiraRespostaH!=null).map(c=>({"Chamado":c.titulo,"Protocolo":c.protocolo||"","Aberto em":fmtDT(c.abertoEm),"Horas até 1ª resposta":c.primeiraRespostaH,"Por":pessoaDoTime(c.primeiraRespostaPor)}))],["Por período",d.semanas.map(s=>({"Início":s.rot,"Respostas":s.n,"Média resposta (h)":s.media==null?"":Math.round(s.media*10)/10,"% na meta":s.dentro==null?"":s.dentro,"Encerrados":s.enc,"Encerrados no prazo":s.encNoPrazo,"Avaliações":s.nAval,"Nota média":s.notaMedia==null?"":Math.round(s.notaMedia*10)/10}))]]); break; }
     case "sug": { const i=Number(el.dataset.i); S.f.sugI=i; $("#sugTxt").value=S._sug.l[i][1]; delete S._keep[$("#sugTxt").dataset.keep]; document.querySelectorAll('[data-act="sug"]').forEach(b=>{ b.classList.toggle("purple",b===el); b.classList.toggle("on",b===el); }); $("#sugInfo").textContent="Edite à vontade, copie e cole no Sults."; break; }
     case "sug-copiar": { const t=$("#sugTxt"); try{ await navigator.clipboard.writeText(t.value); toast("Resposta copiada. Cole no Sults."); }catch(_){ t.select(); document.execCommand("copy"); toast("Resposta copiada."); } break; }
     case "sug-ia": { const c=S.chamados.find(x=>x.id===id); if(c) gerarComIA(c); break; }
